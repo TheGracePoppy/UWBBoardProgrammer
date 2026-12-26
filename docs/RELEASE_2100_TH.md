@@ -14,8 +14,7 @@ $py = 'runtime/build2100/Scripts/python.exe'
 ```
 Use a fresh output for each build. For building the firmware from source, use the SDK inputs in docs/BUILD_EN.v2.md and the roles below from the repository root. Do not edit the originals. Provide both SDKs, vendor patches and the ARM compiler before running the builders.
 ```powershell
-$env:UBP_LOCAL_SDK_WORKSPACE = 'C:/UWB/SDK'
-& $py tools/build_firmware_auto_survey_v2.py --roles master slave2 slave3 slave4
-& $py tools/build_firmware_battery_recovery_v1.py --roles tag_ble_calibration
+& $py tools/build_board_2100.py MA1 --sdk-workspace C:/UWB/SDK
+& $py tools/build_board_2100.py T2 --sdk-workspace C:/UWB/SDK
 ```
-The first command targets MA1, SA1, SA2 and SA3. The second targets T1. For MA2 use build('master', master_slot=5), SA4 use build('slave6') and T2 use build('tag_ble_calibration',tag_slot=2) with the respective modules, each in its own Python process. Verify each new image and its provisioned address on the bench before use. Output goes to firmware/releases/_experimental. See firmware/source/v22-auto-survey-mac and v25-battery-radio-recovery. Use the shipped binaries for preassigned identities when vendor SDK inputs are unavailable. Do not overwrite old images.
+Select one board per run: MA1, SA1, SA2, SA3, MA2, SA4, T1, T2. Check the provisioned MAC and sha256 in the new bundle manifest under firmware/releases/_experimental before a bench test. Firmware builds do not open serial ports. The script needs the vendor SDK, patches, and GCC, which must be obtained separately. For desktop packaging extract the verified 2.9.0 archive inputs described in deployment/windows-x64/distribution.v17.json and put the three additional fleet files with manifest in firmware/releases/_fleet under the --fleet-root supplied above. Build a fresh copy each time.
