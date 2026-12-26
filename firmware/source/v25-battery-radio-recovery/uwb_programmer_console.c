@@ -63,7 +63,7 @@ void UbpConsoleInit(void) {
     gUbpConfigReady=0;gSequence=0;gDrops=0;
     UbpSurveyInit();
     uint16_t length=0;UbpProvision expected,saved;
-    if(UWB_PROGRAMMER_TAG){gUbpConfig.mac[6]=1;gUbpConfig.mac[7]=1;gUbpConfig.interval_ms=1000;}
+    if(UWB_PROGRAMMER_TAG){gUbpConfig.mac[6]=1;gUbpConfig.mac[7]=UBP_BOARD_SLOT;gUbpConfig.interval_ms=1000;}
     memset(&expected,0,sizeof(expected));expected.config=gUbpConfig;
     expected.role=UWB_PROGRAMMER_TAG?2:(UWB_PROGRAMMER_MASTER?1:0);
     expected.crc=provision_crc(&expected,sizeof(expected)-4);

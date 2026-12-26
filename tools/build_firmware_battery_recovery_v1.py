@@ -6,7 +6,8 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 ROOT=Path(__file__).resolve().parents[1]
 STAMP=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-GCC_BIN=next((ROOT/'tools/arm-gcc-10.3-2021.10').rglob('arm-none-eabi-gcc.exe')).parent
+INPUTS=Path(os.environ.get('UBP_LOCAL_SDK_WORKSPACE', ROOT)).resolve()
+GCC_BIN=next((INPUTS/'tools/arm-gcc-10.3-2021.10').rglob('arm-none-eabi-gcc.exe')).parent
 ENV=dict(os.environ,PATH=str(GCC_BIN)+os.pathsep+os.environ.get('PATH',''))
 
 def run(args,cwd,log):
@@ -37,14 +38,16 @@ def resolve(value,project,build,links):
         return str(project/name)
     return str((build/value).resolve()) if not Path(value).is_absolute() else value
 
-def build(role):
+def build(role, *, tag_slot=1, scratch=None, source_prefix=None, link_order=None):
+    if not 1 <= tag_slot <= 255:
+        raise ValueError('Tag slot must fit a non-zero byte')
     tag=role.startswith('tag'); module='sr040' if tag else 'sr150'; board='FinderV3' if tag else 'Rhodes4'
-    work=ROOT/'firmware/work'/f'{role}-{hashlib.sha1(STAMP.encode()).hexdigest()[:8]}'/'uwbiot-top'
+    work=(scratch or ROOT/'firmware/work')/f'{role}-{hashlib.sha1(STAMP.encode()).hexdigest()[:8]}'/'uwbiot-top'
     if work.exists():raise FileExistsError(work)
-    shutil.copytree(ROOT/f'vendor/originals/{module}/uwbiot-top',work)
+    shutil.copytree(INPUTS/f'vendor/originals/{module}/uwbiot-top',work)
     release=ROOT/'firmware/releases/_experimental'/STAMP/role;release.mkdir(parents=True)
     log=(release/'build.log').open('x',encoding='utf-8')
-    patch=ROOT/('vendor/patches/2dk_prebuilt_v04.03.14.patch' if tag else 'vendor/patches/2bp_prebuilt_v04.06.05.patch')
+    patch=INPUTS/('vendor/patches/2dk_prebuilt_v04.03.14.patch' if tag else 'vendor/patches/2bp_prebuilt_v04.06.05.patch')
     run(['git','apply','-p0','--check',patch],work,log)
     run(['git','apply','-p0',patch],work,log)
     pname='FinderV3' if tag else 'RhodesV4_SE';project=work/'project'/pname;build_dir=project/'ubp-build';build_dir.mkdir()
@@ -175,17 +178,19 @@ def build(role):
     includes=[resolve(v.get('value'),project,build_dir,links) for v in options['Include paths (-I)'].findall('listOptionValue')]
     lists=host/'ubp-lists';lists.mkdir()
     for name in ['fsl_component_generic_list.h','fsl_component_generic_list.c']:
-        shutil.copy2(ROOT/'vendor/originals/qn9090-sdk/components/lists'/name,lists/name)
+        shutil.copy2(INPUTS/'vendor/originals/qn9090-sdk/components/lists'/name,lists/name)
     derived(lists/'generic_list.h','#include "fsl_component_generic_list.h"\n')
     includes.extend([str(project),str(host),str(lists)])
     linker_file=work/'boards'/('FinderV3_SPI' if tag else 'Rhodes4_SPI')/'QN9090_UWB_TAG_FW.ld'
     derived(linker_file,linker_file.read_text().replace('"libcr_newlib_nohost.a"','"libnosys.a"').replace('GROUP(libcr_nohost.a libcr_c.a libcr_eabihelpers.a)','GROUP(libnosys.a libc_nano.a libgcc.a)'))
-    slot=1 if role=='master' or tag else int(role[-1])
+    slot=tag_slot if tag else (1 if role=='master' else int(role[-1]))
     defs.append('UBP_BOARD_SLOT='+str(slot))
     defs.extend(['UWB_PROGRAMMER_TAG='+str(int(tag)),'UWB_PROGRAMMER_MASTER='+str(int(role=='master')),'UWB_PROGRAMMER_BATTERY='+str(int(role=='tag_battery')),'SDK_COMPONENT_DEPENDENCY_FSL_COMMON=0','PRINTF_FLOAT_ENABLE=1','PRINTF_ADVANCED_ENABLE=1','DEBUG_CONSOLE_PRINTF_MAX_LOG_LEN=1024','DEBUG_CONSOLE_TRANSMIT_BUFFER_LEN=2048','DEBUG_CONSOLE_RECEIVE_BUFFER_LEN=512','DEBUG_CONSOLE_TRANSFER_NON_BLOCKING','DEBUG_CONSOLE_RX_ENABLE=1','DEBUG_CONSOLE_ENABLE_ECHO_FUNCTION=0'])
     pre=host/'app_preinclude.h'
     common=['-mcpu=cortex-m4','-mthumb','-Os','-g','-fno-common','-ffunction-sections','-fdata-sections','-ffreestanding','-fno-builtin','-specs=nano.specs','-include',str(pre)]
     common+=['-D'+d for d in defs]+['-I'+p for p in includes]
+    if source_prefix:
+        common.append(f'-fmacro-prefix-map={work}={source_prefix}')
     excludes=cfg.find('.//sourceEntries/entry').get('excluding','').split('|')
     sources={}
     def excluded(name):return any(name==e or name.startswith(e+'/') or fnmatch.fnmatch(name,e) for e in excludes if e)
@@ -225,6 +230,11 @@ def build(role):
             log.write(name+'\n'+output);objects.append(obj)
             if code:errors.append((name,output))
     if errors:raise RuntimeError('Compilation errors '+str(len(errors))+':\n'+'\n'.join(n+'\n'+s[-3000:] for n,s in errors[:5]))
+    if link_order is not None:
+        by_name = {obj.name: obj for obj in objects}
+        if len(objects) != len(link_order) or set(by_name) != set(link_order):
+            raise ValueError('SDK object list differs from reference link map')
+        objects = [by_name[name] for name in link_order]
     linker=next(t for t in cfg.findall('.//tool') if t.get('name')=='MCU C++ Linker')
     loptions={o.get('name'):o for o in linker.findall('option')}
     libs=[v.get('value') for v in loptions['Libraries (-l)'].findall('listOptionValue')]
@@ -235,7 +245,10 @@ def build(role):
     binary=release/f'murata_{"2dk" if tag else "2bp"}_{role}_auto_survey_v1.bin'
     run([GCC_BIN/'arm-none-eabi-objcopy.exe','-O','binary',elf,binary],build_dir,log)
     size=run([GCC_BIN/'arm-none-eabi-size.exe',elf],build_dir,log);log.close()
-    entry={'image_label':role,'anchor_slot':('A'+str(slot)) if not tag else 'Tag','provisioned_mac':'0200000000000101' if tag else ('020000000000000'+str(slot)),'role':('master' if role=='master' else 'slave') if not tag else role,'config_record':'0xE2E3','model':'Type2DK' if tag else 'Type2BP','version':'1.5.1-pilot','file':str(binary.relative_to(ROOT)),'sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),'bytes':binary.stat().st_size,'sdk':'04.03.14' if tag else '04.06.05','baud':3000000,'minimum_evk_revision':3,'hardware_validated':False,'calibration':'Murata matching patch; SR040 vendor radio settings' if tag else 'Murata matching patch + explicit OTP for SR150','source_work':str(work.relative_to(ROOT)),'size_output':size}
+    entry={'image_label':role,'anchor_slot':('A'+str(slot)) if not tag else 'Tag','provisioned_mac':'0200000000000101' if tag else ('020000000000000'+str(slot)),'role':('master' if role=='master' else 'slave') if not tag else role,'config_record':'0xE2E3','model':'Type2DK' if tag else 'Type2BP','version':'1.5.1-pilot','file':str(binary.relative_to(ROOT)),'sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),'bytes':binary.stat().st_size,'sdk':'04.03.14' if tag else '04.06.05','baud':3000000,'minimum_evk_revision':3,'hardware_validated':False,'calibration':'Murata matching patch; SR040 vendor radio settings' if tag else 'Murata matching patch + explicit OTP for SR150','source_work':(str(work.relative_to(ROOT)) if scratch is None else 'isolated-sdk-copy'),'size_output':size}
+    if tag:
+        entry['provisioned_mac']=f'02000000000001{slot:02X}'
+        entry['anchor_slot']=f'T{slot}'
     entry.update(auto_survey=True,battery_calibration=True,battery_runtime_validated=False,eligible_for_default_bundle=False,ble_window_s=900)
     entry['interval_ms']=1000 if tag else 500
     entry['config_crc']=f"{zlib.crc32(struct.pack('<I8sII',0xE2E11001,bytes.fromhex(entry['provisioned_mac']),entry['interval_ms'],2 if tag else (1 if role=='master' else 0)))&0xffffffff:08x}"
