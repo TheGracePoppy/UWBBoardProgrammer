@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import threading
 import time
+import math
 
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
@@ -30,6 +31,39 @@ class FleetGraph(W.QWidget):
         self.mode = 'compare'
         self.config = WindowConfig()
         self.samples = []
+        self.three = not timeline
+        self.yaw = .65
+        self.pitch = .55
+        self.zoom = 1.
+        self.drag = None
+
+    def reset_view(self):
+        self.yaw, self.pitch, self.zoom = .65, .55, 1.
+        self.update()
+
+    def mousePressEvent(self, event):
+        if not self.timeline and event.button() == C.Qt.LeftButton:
+            self.drag = event.position()
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self.drag is not None and self.three and not self.timeline:
+            delta = event.position() - self.drag
+            self.drag = event.position()
+            self.yaw += delta.x() * .008
+            self.pitch = max(.12, min(1.45, self.pitch + delta.y() * .008))
+            self.update()
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self.drag = None
+
+    def wheelEvent(self, event):
+        if self.timeline:
+            return super().wheelEvent(event)
+        self.zoom = max(.4, min(5., self.zoom * math.exp(event.angleDelta().y() / 1200)))
+        self.update()
+        event.accept()
 
     def paintEvent(self, _event):
         painter = G.QPainter(self)
@@ -112,15 +146,57 @@ class FleetGraph(W.QWidget):
         if not points:
             p.drawText(self.rect(), C.Qt.AlignCenter, 'เปิดโปรไฟล์หรือไฟล์บันทึกเพื่อดูแผนที่ XY')
             return
-        w, h = self.width()-72, self.height()-57
-        x0, x1 = min(x[0] for x in points), max(x[0] for x in points)
-        y0, y1 = min(x[1] for x in points), max(x[1] for x in points)
-        scale = min(w/max(1., x1-x0), h/max(1., y1-y0))
+        positions = [list(point) for point in points] + [row['xyz'] for row in rows]
+        profiles = self.state.get('config', {}).get('clusters', [])
+        if profiles:
+            bounds = profiles[0]['profile'].get('bounds')
+            if bounds:
+                positions.extend(bounds)
+        low = [min(p[i] for p in positions) for i in range(3)]
+        high = [max(p[i] for p in positions) for i in range(3)]
+        center = [(a + b) / 2 for a, b in zip(low, high)]
+        def project(position):
+            x, y, z = [v - c for v, c in zip(position, center)]
+            if self.three:
+                x, y = math.cos(self.yaw) * x - math.sin(self.yaw) * y, math.sin(self.yaw) * x + math.cos(self.yaw) * y
+                y = math.sin(self.pitch) * y + math.cos(self.pitch) * z
+            return x, y
+
+        corners = [[x, y, z] for x in (low[0], high[0])
+                   for y in (low[1], high[1]) for z in (low[2], high[2])]
+        projected = [project(v) for v in corners]
+        xmin, xmax = min(v[0] for v in projected), max(v[0] for v in projected)
+        ymin, ymax = min(v[1] for v in projected), max(v[1] for v in projected)
+        w, h = max(1., self.width() - 110), max(1., self.height() - 85)
+        scale = min(w / max(.5, xmax - xmin), h / max(.5, ymax - ymin)) * self.zoom
         def pixel(position):
-            return C.QPointF(36+w/2+(position[0]-(x0+x1)/2)*scale,
-                             21+h/2-(position[1]-(y0+y1)/2)*scale)
+            x, y = project(position)
+            return C.QPointF(self.width() / 2 + (x - (xmin + xmax) / 2) * scale,
+                             (self.height() - 20) / 2 - (y - (ymin + ymax) / 2) * scale)
         p.setPen(G.QPen(G.QColor('#d2e2ed'), 1))
         p.drawRect(C.QRectF(20, 12, self.width()-40, self.height()-34))
+        for index in range(6):
+            x = low[0] + (high[0] - low[0]) * index / 5
+            y = low[1] + (high[1] - low[1]) * index / 5
+            p.drawLine(pixel([x, low[1], low[2]]), pixel([x, high[1], low[2]]))
+            p.drawLine(pixel([low[0], y, low[2]]), pixel([high[0], y, low[2]]))
+        if self.three:
+            for first in corners:
+                for axis in range(3):
+                    if first[axis] == low[axis]:
+                        end = first.copy()
+                        end[axis] = high[axis]
+                        p.drawLine(pixel(first), pixel(end))
+        for axis, name, color in [(0, 'X', '#b94a58'), (1, 'Y', '#24875f'), (2, 'Z', '#3f72bc')]:
+            if axis == 2 and not self.three:
+                continue
+            end = low.copy()
+            end[axis] = high[axis]
+            p.setPen(G.QPen(G.QColor(color), 2))
+            p.drawLine(pixel(low), pixel(end))
+            p.drawText(pixel(end) + C.QPointF(5, -5), f'{name} {high[axis]:g} m')
+        p.setPen(G.QColor('#344b62'))
+        p.drawText(28, 28, ('3D XYZ · ลากเพื่อหมุน / ล้อเมาส์ซูม' if self.three else '2D XY · ยังคำนวณและส่ง XYZ'))
         if self.state.get('config', {}).get('shared_anchors'):
             # Draw logical membership, not a claim of RF reception.
             colors = ('#248d95', '#ac6f38', '#8364aa', '#52739b')
@@ -162,9 +238,13 @@ class FleetGraph(W.QWidget):
             p.setBrush(G.QBrush(C.Qt.NoBrush) if tdoa else G.QBrush(color))
             radius = 7 if tdoa else 4
             p.drawEllipse(dot, radius, radius)
-            p.drawText(dot+C.QPointF(9, 2 if tdoa else 17), row['tag_id']+(' ~' if row.get('monitor_estimate') else ''))
+            label = row['tag_id'] + (' ~' if row.get('monitor_estimate') else '')
+            p.drawText(dot+C.QPointF(9, 2 if tdoa else 17), label + f"  Z {row['xyz'][2]:.2f} m")
+            if self.three:
+                p.setPen(G.QPen(G.QColor('#bdccd7'), 1, C.Qt.DotLine))
+                p.drawLine(dot, pixel([row['xyz'][0], row['xyz'][1], low[2]]))
         p.setPen(G.QColor('#344b62'))
-        p.drawText(20, self.height()-6, 'แผนที่ XY (m)')
+        p.drawText(20, self.height()-6, 'XYZ (m)' if self.three else 'XY (m)')
         for index, algorithm in enumerate(algorithms):
             p.setPen(G.QColor('#344b62'))
             p.drawText(123 + 180*index, self.height()-6, ('○ ━ ' if algorithm=='tdoa' else '● ┄ ')+ALGORITHMS[algorithm])
@@ -218,16 +298,30 @@ class FleetView(W.QWidget):
         form.addWidget(self.mode, 1)
         self.tag.currentTextChanged.connect(lambda _: self._draw())
         self.mode.currentIndexChanged.connect(self._change_mode)
-        self.monitor = W.QCheckBox('ติดตามทุก Tag · XY ประมาณ · Z 0.70 m')
-        self.monitor.setToolTip('ใช้ TDoA ที่เทียบเวลาได้ และมุมติดตั้งโดยประมาณใน Hybrid · เฉพาะทดสอบการเคลื่อนไหว · RTLS ส่งเมื่อเปิดส่งตำแหน่ง')
+        self.monitor = W.QCheckBox('ทุก Tag · XYZ ประมาณ (3D)')
+        self.monitor.setChecked(True)
+        self.monitor.setToolTip('ประมาณ X/Y/Z ภายในขอบเขตห้องจากคู่เวลาและมุมติดตั้ง · ใช้ได้ก่อนสอบเทียบ AoA · RTLS ส่งเมื่อเปิดส่งตำแหน่ง')
         self.monitor.toggled.connect(self._motion_mode)
-        self.monitor.setText('ทุก Tag · XY ประมาณ · Z=0.70 m')
         form.addWidget(self.monitor)
+        view_row = W.QHBoxLayout()
+        panel.addLayout(view_row)
+        view_row.addWidget(W.QLabel('มุมมอง'))
+        self.view_mode = W.QComboBox()
+        self.view_mode.addItem('2D · XY', False)
+        self.view_mode.addItem('3D · XYZ', True)
+        self.view_mode.setCurrentIndex(1)
+        view_row.addWidget(self.view_mode)
+        self.view_mode.currentIndexChanged.connect(self._change_view)
+        self._button(view_row, 'รีเซ็ตมุมมอง', lambda: self.map.reset_view())
+        hint = W.QLabel('คำนวณ XYZ ทั้งสองมุมมอง · Z อยู่ในขอบเขตห้อง · มุมที่ยังไม่สอบเทียบใช้ทิศติดตั้งโดยประมาณ')
+        hint.setWordWrap(True)
+        view_row.addWidget(hint, 1)
         self.track_info = W.QLabel()
         self.track_info.setTextFormat(C.Qt.PlainText)
         self.track_info.setWordWrap(True)
         panel.addWidget(self.track_info)
         self.map = FleetGraph()
+        self.map.setMinimumHeight(250)
         panel.addWidget(self.map, 1)
         self.metrics = W.QLabel()
         self.metrics.setWordWrap(True)
@@ -541,6 +635,10 @@ class FleetView(W.QWidget):
         if self.session:
             self.session.close()
 
+    def _change_view(self, _index):
+        self.map.three = self.view_mode.currentData()
+        self.map.update()
+
     def _motion_mode(self, checked):
         if self.session and self.session.active:
             self.owner.guard(lambda: self.session.command('monitor',enabled=checked))
@@ -702,3 +800,8 @@ class FleetView(W.QWidget):
                      + (f" · AoA {','.join(r.get('aoa_anchors',[])) or len(r.get('aoa_used',[]))}" if r['algorithm']=='hybrid' else '')
                      for r in state['fixes'] if mode=='compare' or mode==r['algorithm']]
             self.metrics.setText('   /   '.join(lines) or 'รอ BLINK ที่เทียบเวลาได้จากหลาย Anchor')
+            reasons = [r['tag_id'] + ' · ' + ALGORITHMS[r['algorithm']] + ' · ' + r['reason']
+                       for r in state.get('monitor_issues', [])
+                       if mode == 'compare' or r['algorithm'] == mode]
+            if reasons:
+                self.metrics.setText(self.metrics.text() + '\n' + '\n'.join(reasons))

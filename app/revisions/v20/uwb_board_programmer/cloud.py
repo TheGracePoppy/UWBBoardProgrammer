@@ -113,7 +113,7 @@ class CloudClient:
                             return
                     state=self.health()
                     if now-heartbeat>=20:
-                        accepted=self.ack('edge:heartbeat',{'gateway_id':self.gateway_id,'site_id':self.config['site']['id'],'timestamp':utc(),'clock_status':state.get('clock_status','unknown'),'uptime_seconds':int(now-self.started),'software_version':'UWBBoardProgrammer/2.9.0'})
+                        accepted=self.ack('edge:heartbeat',{'gateway_id':self.gateway_id,'site_id':self.config['site']['id'],'timestamp':utc(),'clock_status':state.get('clock_status','unknown'),'uptime_seconds':int(now-self.started),'software_version':'UWBBoardProgrammer/2.10.0'})
                         if heartbeat==0 and not accepted:raise ValueError('Initial heartbeat rejected: check gateway ID/token')
                         heartbeat=now
                     if self.ready and now-status_at>=30:

@@ -488,7 +488,8 @@ class Fleet:
                               frame='SYNC' if sync else 'BLINK'))
         if self.replay:
             windows = list(self.last_windows.values())
-        return dict(now=now, routing_estimates=self.monitor_enabled, devices=devices, fixes=chosen, windows=windows, rf_links=radio, rf_only=self.rf_only,
+        return dict(now=now, routing_estimates=self.monitor_enabled, monitor_issues=[dict(tag_id=k[0], algorithm=k[1], reason=v)
+                        for k, v in self.monitor.issues.items()] if self.monitor_enabled else [], devices=devices, fixes=chosen, windows=windows, rf_links=radio, rf_only=self.rf_only,
                     trajectories=[dict(tag_id=key[0], algorithm=key[1], points=list(trace))
                                   for key, trace in {**self.traces,**display}.items()],
                     candidates=list(self.candidates.values()), events=list(self.events),

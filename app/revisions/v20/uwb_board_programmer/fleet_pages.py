@@ -455,7 +455,7 @@ class FleetPages:
         if not owner.fleet_legacy_toggle.isChecked():
             stats = '   /   '.join(t['id']+'  ·  ACK '+str(acks.get(t['mac'].upper(),0))for t in layout.get('tags',[]))
             primary = 'Timestamp + AoA' if view.mode.currentData()=='hybrid' else 'Timestamp (TDoA)'
-            self.sent_status.setText('RTLS  ·  '+primary+'   |   '+stats+'   ·   '+('XY ประมาณ · Z 0.70 m' if view.monitor.isChecked() else 'เฉพาะพิกัดผ่านเกณฑ์'))
+            self.sent_status.setText('RTLS  ·  '+primary+'   |   '+stats+'   ·   '+('XYZ ประมาณ · Z คำนวณจากข้อมูล 3D' if view.monitor.isChecked() else 'เฉพาะพิกัดผ่านเกณฑ์'))
         else:
             self.sent_status.clear()
         if owner.navigation.currentRow() in (1, 5):
