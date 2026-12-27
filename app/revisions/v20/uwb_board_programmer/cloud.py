@@ -1,4 +1,5 @@
 import queue,threading,time
+from collections import OrderedDict
 from datetime import datetime,timezone
 import numpy as np
 import requests,socketio
@@ -45,13 +46,35 @@ class CloudClient:
         self.profile=profile;self.token=token.strip();self.gateway_id=gateway_id.strip();self.log=log;self.health=health;self.base=base
         self.queue=queue.Queue(256);self.stop_event=threading.Event();self.refresh=threading.Event();self.connected=False;self.ready=False;self.ack_ok=0;self.ack_error=0;self.dropped=0
         self.position_acks={}
+        self.pending_positions = OrderedDict()
+        self.pending_lock = threading.Lock()
+        self.coalesced = 0
         self.ack_events={};self.error_events={};self.config_issue=None;self.started=time.monotonic();self.sio=None;self.thread=threading.Thread(target=self.run,daemon=True,name='rtls-cloud')
     def start(self):self.thread.start()
     def enqueue(self,event,payload,max_queue_age_s=2,expires_mono=None):
         # No backfill: record locally, discard while disconnected or outside the freshness budget.
         if not self.connected or not self.ready:self.dropped+=1;return
-        try:self.queue.put_nowait((time.monotonic(),event,payload,max_queue_age_s,expires_mono))
+        packet = (time.monotonic(), event, payload, max_queue_age_s, expires_mono)
+        if event == 'edge:position':
+            # Keep only the latest live fix per tag. Rotate tags fairly even
+            # when one receiver produces far more frames than the other.
+            with self.pending_lock:
+                tag = payload['tag_id']
+                if tag in self.pending_positions:
+                    self.coalesced += 1
+                elif len(self.pending_positions) >= 256:
+                    self.pending_positions.popitem(last=False)
+                    self.dropped += 1
+                self.pending_positions[tag] = packet
+            return
+        try:self.queue.put_nowait(packet)
         except queue.Full:self.dropped+=1
+    def _next_packet(self):
+        with self.pending_lock:
+            if self.pending_positions:
+                return self.pending_positions.popitem(last=False)[1]
+        return self.queue.get(timeout=.05)
+
     def publish_fix(self,fix):
         expires_mono=None
         if 'state_time_utc' in fix:
@@ -120,7 +143,7 @@ class CloudClient:
                         for row in state.get('devices',[]):
                             self.ack('edge:deviceStatus',{'site_id':self.profile.site_id,'floor_id':self.profile.floor_id,'timestamp':utc(),**row})
                         status_at=now
-                    try:born,event,payload,max_queue_age,expires_mono=self.queue.get(timeout=.1)
+                    try:born,event,payload,max_queue_age,expires_mono=self._next_packet()
                     except queue.Empty:continue
                     if (not self.ready or time.monotonic()-born>max_queue_age or
                         expires_mono is not None and time.monotonic()>expires_mono):self.dropped+=1;continue
@@ -137,6 +160,9 @@ class CloudClient:
                 if self.sio:
                     try:self.sio.disconnect()
                     except Exception:pass
+                with self.pending_lock:
+                    self.dropped += len(self.pending_positions)
+                    self.pending_positions.clear()
                 while True:
                     try:self.queue.get_nowait();self.dropped+=1
                     except queue.Empty:break

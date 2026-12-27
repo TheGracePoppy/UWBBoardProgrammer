@@ -237,7 +237,7 @@ class MotionMonitor:
                    solution_id=f'{self.fleet.session_id}/{tid}/{mode}/{stamp:.6f}',
                    num_anchors_used=len(used), num_tdoa_pairs=len(links), aoa_anchors=sorted(aids),
                    accuracy_m=float(np.linalg.norm(self.high - self.low)), residual=residual,
-                   quality='estimated', accepted=False, monitor_estimate=True,
+                   quality='estimated', warning=warning, accepted=False, monitor_estimate=True,
                    position_dimension=3, z_source='tdoa_aoa' if aids else 'tdoa',
                    max_publish_queue_age_s=.9)
         self.issues.pop(key, None)

@@ -102,6 +102,7 @@ class LivePublisher:
         self.client = client
         self.scope = client.profile
         self.last_sent = {}
+        self.last_algorithm = {}
         self.positions = True
         self.raw = False
         self.status = dict(devices=[], clock_status='unknown')
@@ -143,8 +144,9 @@ class LivePublisher:
             if (not fix.get('accepted') and not estimated) or fix['algorithm'] != selected:
                 continue
             timestamp = fix['state_time_mono_ns']
-            if timestamp <= self.last_sent.get(tid, -1):
+            if self.last_algorithm.get(tid)==selected and timestamp <= self.last_sent.get(tid, -1):
                 continue
             if self.positions:
+                self.last_algorithm[tid] = selected
                 self.last_sent[tid] = timestamp
                 self.client.publish_fix(dict(fix, tag_id=self.scope.tags[tid]))

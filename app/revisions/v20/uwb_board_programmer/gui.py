@@ -604,7 +604,7 @@ class Window(OriginalWindow):
             elif self.cloud.connected and self.cloud.ready:
                 msg = 'เชื่อม RTLS แล้ว · ' + ('กำลังรับ BLE' if self.cluster_acquiring()
                                               else 'รอเริ่ม BLE ที่หน้า 04 เมื่อพร้อม')
-                self.cloud_status.setText(msg + f' · ACK ตำแหน่ง {self.cloud.ack_events.get("edge:position", 0)} · ผิดพลาด {self.cloud.ack_error}')
+                self.cloud_status.setText(msg + f' · ACK ตำแหน่ง {self.cloud.ack_events.get("edge:position", 0)} · ผิดพลาด {self.cloud.ack_error} · ค้างส่ง {len(self.cloud.pending_positions)} · ทิ้ง {self.cloud.dropped}')
             else:
                 self.cloud_status.setText('กำลังเชื่อม RTLS · รอการตอบรับจาก Gateway')
         else:
