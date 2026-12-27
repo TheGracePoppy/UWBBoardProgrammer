@@ -21,6 +21,8 @@ Double-click **UWB Board Programmer** on the desktop, or `Start_UWB_Board_Progra
 
 ## Guides
 
+- [ชุดส่งมอบ 2.10.0](deployment/windows-x64/2.10.0) ประกอบด้วยโปรแกรม Windows, ZIP ซอร์สโค้ด, คู่มือ Word และ PDF พร้อม [SHA-256 ของทุกไฟล์](deployment/windows-x64/2.10.0/SHA256SUMS.txt)
+- [คู่มือ Word ฉบับส่งมอบ](deployment/windows-x64/2.10.0/User_Guide_UWB_2.10.0_Rev2.docx) และ [คู่มือ PDF ฉบับส่งมอบ](deployment/windows-x64/2.10.0/User_Guide_UWB_2.10.0_Rev2.pdf)
 - [English user guide](docs/USER_GUIDE_EN.v1.md)
 - [คู่มือภาษาไทย](docs/USER_GUIDE_TH.v1.md)
 - [Build and local vendor inputs](docs/BUILD_EN.v1.md)
